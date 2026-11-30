@@ -186,11 +186,15 @@ function collapseQuote() {
 function composeMode() { return (st.draft && st.draft.mode) || P.mode || 'new'; }
 
 async function openSignatureMenu() {
+  // The caret before the menu opens: a signature added afterwards goes there.
+  const doc = editor.doc();
+  const sel = doc && doc.getSelection();
+  const caret = sel && sel.rangeCount ? sel.getRangeAt(0).cloneRange() : null;
   const settings = await loadSignatures(accountOfMailbox(st.mailboxId));
   showMenuAt(sigBtn, signatureMenuItems({
     settings,
-    current: currentSignatureId(editor.doc()),
-    onPick: (sig) => { applySignature(editor.doc(), sig, composeMode()); editor.changed(); },
+    current: currentSignatureId(doc),
+    onPick: (sig) => { applySignature(editor.doc(), sig, composeMode(), caret); editor.changed(); },
     onEdit: () => editSignatures(),
   }));
 }
