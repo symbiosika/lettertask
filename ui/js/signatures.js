@@ -30,11 +30,20 @@ export function defaultSignatureFor(settings, mode) {
  * Puts `sig` (or nothing when null) into the editor document: replaces the
  * existing div.signature block, else inserts one (new mail: at the end; reply/forward: on top).
  */
-export function applySignature(doc, sig, mode) {
+export function applySignature(doc, sig, mode, caret = null) {
   if (!doc || !doc.body) return;
   let block = doc.body.querySelector('div.signature');
   if (!sig) {
     if (block) block.remove();
+    return;
+  }
+  if (!block && caret && doc.body.contains(caret.startContainer)) {
+    // Added afterwards by hand: it goes where the caret is.
+    block = doc.createElement('div');
+    block.className = 'signature';
+    block.setAttribute('data-signature-id', sig.id);
+    block.innerHTML = sig.html || '';
+    insertAtCaret(doc, block, caret);
     return;
   }
   if (!block) {
@@ -52,6 +61,41 @@ export function applySignature(doc, sig, mode) {
   }
   block.setAttribute('data-signature-id', sig.id);
   block.innerHTML = sig.html || '';
+}
+
+const BLOCKS = 'div,p,li,blockquote,h1,h2,h3,h4,h5,h6,pre,td,th';
+
+/** Puts `block` at the caret: an empty line is replaced, a line with text is split there. */
+function insertAtCaret(doc, block, caret) {
+  const r = caret.cloneRange();
+  r.collapse(false);
+  const start = r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement;
+  let line = start && start.closest(BLOCKS);
+  // List items and table cells are not split; the signature goes inside them at the caret.
+  if (line && (!doc.body.contains(line) || line === doc.body || line.matches('li,td,th'))) line = null;
+  if (line && !line.textContent.trim() && !line.querySelector('img')) {
+    line.replaceWith(block);
+  } else if (line) {
+    const tail = doc.createRange();
+    tail.setStart(r.startContainer, r.startOffset);
+    tail.setEnd(line, line.childNodes.length);
+    const rest = tail.extractContents();
+    line.after(block);
+    if (rest.textContent.trim() || (rest.querySelector && rest.querySelector('img'))) {
+      const next = line.cloneNode(false);
+      next.appendChild(rest);
+      block.after(next);
+    }
+    if (!line.textContent.trim() && !line.querySelector('img')) line.innerHTML = '<br>';
+  } else {
+    r.insertNode(block);
+  }
+  const sel = doc.getSelection();
+  if (sel) {
+    const after = doc.createRange();
+    after.setStartAfter(block); after.collapse(true);
+    sel.removeAllRanges(); sel.addRange(after);
+  }
 }
 
 /** Id of the signature currently in the editor (or null). */
