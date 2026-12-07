@@ -763,6 +763,37 @@ async fn snooze_and_return_to_inbox() {
 }
 
 #[tokio::test]
+async fn archive_from_snooze_folder_drops_the_follow_up() {
+    let ctx = setup().await;
+    let inbox = ctx.folder("inbox").await;
+    let archive = ctx.folder("archive").await;
+    let page = ctx.list(&inbox.id).await;
+    let (a, b) = (page.items[0].clone(), page.items[1].clone());
+    let soon = (chrono::Utc::now() + chrono::Duration::days(1)).to_rfc3339();
+    let later = (chrono::Utc::now() + chrono::Duration::days(9)).to_rfc3339();
+    let _: Value = call(&ctx.svc, "snooze_messages", json!({"mailboxId": ctx.account, "ids": [b.id], "until": later})).await;
+    let _: Value = call(&ctx.svc, "snooze_messages", json!({"mailboxId": ctx.account, "ids": [a.id], "until": soon})).await;
+    let snoozed = ctx.folder("snoozed").await;
+
+    // Sorted by Wiedervorlage time, soonest first.
+    let by_due: MessagePage = call(
+        &ctx.svc,
+        "list_messages",
+        json!({"mailboxId": ctx.account, "folderId": snoozed.id, "sortBy": "due", "sortDesc": false}),
+    )
+    .await;
+    let subjects: Vec<&str> = by_due.items.iter().map(|m| m.subject.as_str()).collect();
+    assert_eq!(subjects, [a.subject.as_str(), b.subject.as_str()]);
+
+    let first = by_due.items[0].clone();
+    let _: Value = call(&ctx.svc, "archive_messages", json!({"mailboxId": ctx.account, "ids": [first.id]})).await;
+    let done = ctx.list(&archive.id).await.items.into_iter().find(|m| m.subject == a.subject).expect("archived");
+    assert!(done.due_at.is_none());
+    assert_eq!(done.flag, "notFlagged");
+    assert_eq!(ctx.list(&snoozed.id).await.total, 1);
+}
+
+#[tokio::test]
 async fn search_by_field_and_attachments() {
     let ctx = setup().await;
     let inbox = ctx.folder("inbox").await;

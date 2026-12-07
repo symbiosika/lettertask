@@ -1,6 +1,6 @@
 // Mail module of the main window: folder tree, message list, reading pane, mail actions.
 import { call, openWindow, isMobile } from './api.js';
-import { h, esc, $, load, store, debounce, dateGroup, fmtListDate, displayName, initials, avatarColor } from './util.js';
+import { h, esc, $, load, store, debounce, dateGroup, dueGroup, fmtListDate, displayName, initials, avatarColor } from './util.js';
 import { icon } from './icons.js';
 import { isImap, isGoogle, kindLabel, kindClass, accountAvatar, accountLabel } from './accounts.js';
 import { showMenu, showMenuAt, reportError, toast, confirmDialog, promptDialog, modal } from './dialogs.js';
@@ -70,7 +70,7 @@ export const WK_ICON = { inbox: 'inbox', snoozed: 'snooze', drafts: 'drafts', se
 const WK_RANK = { inbox: 0, snoozed: 1, drafts: 2, sentitems: 3, deleteditems: 4, archive: 5, junkemail: 6, outbox: 7 };
 const TOTAL_COUNT_FOLDERS = new Set(['drafts', 'outbox', 'junkemail']);
 const TO_FOLDERS = new Set(['sentitems', 'drafts', 'outbox']);
-const SORT_LABELS = { received: 'Datum', from: 'Von', subject: 'Betreff', importance: 'Wichtigkeit', flag: 'Kennzeichnung', attachments: 'Anlage', categories: 'Kategorie' };
+const SORT_LABELS = { due: 'Wiedervorlage', received: 'Datum', from: 'Von', subject: 'Betreff', importance: 'Wichtigkeit', flag: 'Kennzeichnung', attachments: 'Anlage', categories: 'Kategorie' };
 const FIELD_LABELS = { all: '', from: 'Von', to: 'An', subject: 'Betreff', body: 'Text' };
 
 const els = {};
@@ -83,6 +83,23 @@ const list = {
   text: '', search: null, // search: {text, items, opts} when server search results are shown
   selection: new Set(), cursor: null, anchor: null,
 };
+// The Wiedervorlage folder keeps its own order (by default: soonest first,
+// grouped "Morgen", "Nächste Tage", …); the group headers can be switched off.
+const snoozeSort = { by: load('snoozeSortBy', 'due'), desc: load('snoozeSortDesc', false), groups: load('snoozeGroups', true) };
+/** Sort order of the current list: { by, desc }. */
+function sortOf() { return inSnoozedFolder() ? snoozeSort : { by: list.sortBy, desc: list.sortDesc }; }
+function setSortOf(by, desc) {
+  if (inSnoozedFolder()) { snoozeSort.by = by; snoozeSort.desc = desc; store('snoozeSortBy', by); store('snoozeSortDesc', desc); return; }
+  list.sortBy = by; list.sortDesc = desc; store('sortBy', by); store('sortDesc', desc);
+}
+/** Wiedervorlage list grouped by due time ("Morgen", "Nächste Woche", …). */
+function dueGroupsOn() { return inSnoozedFolder() && !kanbanActive() && snoozeSort.groups && snoozeSort.by === 'due'; }
+function setDueGroups(on) {
+  snoozeSort.groups = on;
+  store('snoozeGroups', on);
+  if (on && snoozeSort.by !== 'due') { snoozeSort.by = 'due'; snoozeSort.desc = false; store('snoozeSortBy', 'due'); store('snoozeSortDesc', false); }
+  reloadList({ keepCount: false }).catch(reportError);
+}
 let readToken = 0;
 let markReadTimer = null;
 // Actions on their way to the backend (id → { read?, gone?, n }): a list answer
@@ -610,15 +627,18 @@ function renderListHead() {
   const sortHost = els.head.querySelector('.lh-sort');
   sortHost.innerHTML = '';
   if (!list.search && !isMixed()) sortHost.appendChild(viewToggle('list', (v) => setView(v), { compact: true }));
-  const sortBtn = h('button.chip.sort', { type: 'button', title: 'Sortieren', dataset: { testid: 'sort-menu' }, html: `${icon('sort', 14)}<span>${esc(SORT_LABELS[list.sortBy] || 'Datum')}</span>` });
+  const so = sortOf();
+  const snoozedList = inSnoozedFolder();
+  const sortBtn = h('button.chip.sort', { type: 'button', title: 'Sortieren', dataset: { testid: 'sort-menu' }, html: `${icon('sort', 14)}<span>${esc(SORT_LABELS[so.by] || 'Datum')}</span>` });
   sortBtn.addEventListener('click', () => showMenuAt(sortBtn, [
     { header: 'Sortieren nach' },
-    ...['received', 'from', 'subject', 'importance', 'flag', 'attachments'].map((k) => ({ label: SORT_LABELS[k], checked: list.sortBy === k, onClick: () => sortBy(k, true) })),
+    ...[...(snoozedList ? ['due'] : []), 'received', 'from', 'subject', 'importance', 'flag', 'attachments'].map((k) => ({ label: SORT_LABELS[k], checked: so.by === k, onClick: () => sortBy(k, true), testid: `sort-${k}` })),
     { separator: true },
-    { label: 'Absteigend', checked: list.sortDesc, onClick: () => setSortDir(true) },
-    { label: 'Aufsteigend', checked: !list.sortDesc, onClick: () => setSortDir(false) },
+    { label: 'Absteigend', checked: so.desc, onClick: () => setSortDir(true) },
+    { label: 'Aufsteigend', checked: !so.desc, onClick: () => setSortDir(false) },
+    ...(snoozedList ? [{ separator: true }, { label: 'Nach Zeitraum gruppieren', checked: dueGroupsOn(), onClick: () => setDueGroups(!dueGroupsOn()), testid: 'sort-due-groups' }] : []),
   ]));
-  const dirBtn = h('button.icon-btn.sm', { type: 'button', title: list.sortDesc ? 'Absteigend' : 'Aufsteigend', html: icon(list.sortDesc ? 'down' : 'up', 15), onclick: () => setSortDir(!list.sortDesc) });
+  const dirBtn = h('button.icon-btn.sm', { type: 'button', title: so.desc ? 'Absteigend' : 'Aufsteigend', html: icon(so.desc ? 'down' : 'up', 15), onclick: () => setSortDir(!so.desc) });
   if (!isVirtual()) sortHost.append(sortBtn, dirBtn);
 
   // search bar
@@ -703,8 +723,9 @@ async function reloadListNow({ keepCount = true, ifChanged = false } = {}) {
   const limit = kb ? KANBAN_LIMIT : !keepCount ? PAGE : ifChanged && list.items.length ? list.items.length : Math.max(PAGE, list.items.length);
   const accountId = accountOfMailbox(mailboxId);
   if (kb && !state.lanes.has(accountId)) await loadLanes(accountId);
+  const so = sortOf();
   const res = await call('list_messages', {
-    mailboxId, folderId, sortBy: kb ? 'received' : list.sortBy, sortDesc: kb ? true : list.sortDesc,
+    mailboxId, folderId, sortBy: kb ? 'received' : so.by, sortDesc: kb ? true : so.desc,
     unreadOnly: kb ? false : list.filter.unreadOnly, flaggedOnly: kb ? false : list.filter.flaggedOnly, category: kb ? null : list.filter.category,
     text: list.text || null, offset: 0, limit,
   }, { silent: true });
@@ -720,7 +741,13 @@ async function reloadListNow({ keepCount = true, ifChanged = false } = {}) {
     if (state.current.folderId !== folderId) return;
     const have = new Set(items.map((m) => m.id));
     extra = (due || []).filter((m) => m.mailboxId === mailboxId && m.folderId !== folderId && !have.has(m.id));
-    if (extra.length) {
+    if (extra.length && dueGroupsOn()) {
+      // Grouped by time: due mails of other folders sort in where they belong.
+      items.push(...extra);
+      const dir = so.desc ? -1 : 1;
+      const key = (m) => m.dueAt || '9999';
+      items.sort((a, b) => (key(a) < key(b) ? -dir : key(a) > key(b) ? dir : 0));
+    } else if (extra.length) {
       for (const m of items) m._section = 'Auf Wiedervorlage';
       for (const m of extra) { m._section = 'Fällig in anderen Ordnern'; items.push(m); }
     }
@@ -744,8 +771,9 @@ async function reloadListNow({ keepCount = true, ifChanged = false } = {}) {
 function fetchNextPage(mailboxId, folderId) { return serial(() => fetchNextPageNow(mailboxId, folderId)); }
 
 async function fetchNextPageNow(mailboxId, folderId) {
+  const so = sortOf();
   const res = await call('list_messages', {
-    mailboxId, folderId, sortBy: list.sortBy, sortDesc: list.sortDesc,
+    mailboxId, folderId, sortBy: so.by, sortDesc: so.desc,
     unreadOnly: list.filter.unreadOnly, flaggedOnly: list.filter.flaggedOnly, category: list.filter.category,
     text: list.text || null, offset: list.items.length, limit: PAGE,
   }, { silent: true });
@@ -786,7 +814,7 @@ async function loadMore() {
     } finally { list.loading = false; }
     if (state.current.folderId !== folderId) return;
     // Older mails sort to the end only in the default order; otherwise reload.
-    if (n && list.sortBy === 'received' && list.sortDesc) {
+    if (n && sortOf().by === 'received' && sortOf().desc) {
       list.loading = true;
       try {
         const r = await fetchNextPage(mailboxId, folderId);
@@ -805,13 +833,23 @@ function rowContext() {
   return {
     toMode: (f && TO_FOLDERS.has(f.wellKnown) && !list.search) || (isDelegated() && !list.search),
     snoozedView,
+    dueGroups: !!snoozedView && dueGroupsOn(),
+    now: new Date(),
     accountId: accountOfMailbox(state.current.mailboxId),
     separators: !!(state.config ? state.config.showDateSeparators ?? true : true) && list.sortBy === 'received' && !list.search && !snoozedView && !isVirtual(),
   };
 }
 
+/** Section header of a row in Heute/Delegiert/Wiedervorlage, or null. */
+function sectionOf(m, ctx) {
+  if (list.search) return null;
+  if (ctx.dueGroups) return dueGroup(m.dueAt, ctx.now).label;
+  return (isVirtual() || ctx.snoozedView) && m._section ? m._section : null;
+}
+
 function groupOf(m, ctx) {
-  if ((isVirtual() || ctx.snoozedView) && !list.search && m._section) return m._section;
+  const sec = sectionOf(m, ctx);
+  if (sec) return sec;
   return ctx.separators ? dateGroup(m.receivedAt).key : null;
 }
 
@@ -821,9 +859,10 @@ function buildRows(items, from, ctx) {
   let lastGroup = from > 0 ? groupOf(items[from - 1], ctx) : null;
   for (let i = from; i < items.length; i++) {
     const m = items[i];
-    if ((isVirtual() || ctx.snoozedView) && !list.search && m._section && m._section !== lastGroup) {
-      lastGroup = m._section;
-      frag.appendChild(h('div.m-sep.today-sec', { dataset: { section: m._section } }, m._section));
+    const sec = sectionOf(m, ctx);
+    if (sec && sec !== lastGroup) {
+      lastGroup = sec;
+      frag.appendChild(h('div.m-sep.today-sec', { dataset: { section: sec } }, sec));
     }
     if (ctx.separators) {
       const g = dateGroup(m.receivedAt);
@@ -957,15 +996,14 @@ function msgRow(m, accountId, toMode, snoozedView) {
 }
 
 function sortBy(key, fromMenu) {
-  if (list.sortBy === key && !fromMenu) list.sortDesc = !list.sortDesc;
-  else if (list.sortBy !== key) { list.sortBy = key; list.sortDesc = key === 'received' || key === 'importance' || key === 'flag' || key === 'attachments'; }
-  store('sortBy', list.sortBy); store('sortDesc', list.sortDesc);
+  const so = sortOf();
+  if (so.by === key && !fromMenu) setSortOf(key, !so.desc);
+  else if (so.by !== key) setSortOf(key, key === 'received' || key === 'importance' || key === 'flag' || key === 'attachments');
   if (list.search) { list.search.items.sort(localComparator()); renderList(); }
   else reloadList({ keepCount: false }).catch(reportError);
 }
 function setSortDir(desc) {
-  list.sortDesc = desc;
-  store('sortDesc', desc);
+  setSortOf(sortOf().by, desc);
   if (list.search) { list.search.items.sort(localComparator()); renderList(); }
   else reloadList({ keepCount: false }).catch(reportError);
 }
@@ -1516,7 +1554,8 @@ async function archiveOne(ids, { quiet = false, mailboxId = mbOf(ids), removed =
   }
   await whileInFlight(ids, { gone: true }, (async () => {
     try {
-      await call('archive_messages', { mailboxId, ids });
+      // From the Wiedervorlage view (also due mails of other folders listed there): archived = done, no return.
+      await call('archive_messages', inSnoozedFolder() ? { mailboxId, ids, clearDue: true } : { mailboxId, ids });
     } catch (e) {
       if (!/Unbekannter Befehl/.test(e.message) || !archive) throw e;
       await call('move_messages', { mailboxId, ids, destFolderId: archive.id });

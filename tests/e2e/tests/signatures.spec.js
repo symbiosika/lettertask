@@ -97,6 +97,43 @@ test('Standardsignatur bei Neu und Antwort, nicht bei Weiterleitung; Wechsel per
   await popup.close({ runBeforeUnload: false });
 });
 
+test('Nachträglich eingefügte Signatur landet an der Cursorposition', async ({ page }) => {
+  await openApp(page);
+  const popup = await popupFrom(page, () => page.locator('[data-testid=tb-new]').click());
+  const body = editorBody(popup);
+  await expect(body.locator('.signature')).toContainText('VG Max');
+  await popup.locator('[data-testid=compose-signature]').click();
+  await popup.locator('[data-testid=sigpick-none]').click();
+  await expect(body.locator('.signature')).toHaveCount(0);
+
+  // Three lines; the caret goes into the empty middle one.
+  await body.evaluate((b) => { b.innerHTML = '<div>Hallo Anna,</div><div><br></div><div>Ende</div>'; });
+  await body.click();
+  await body.evaluate((b) => {
+    const r = b.ownerDocument.createRange();
+    r.setStart(b.children[1], 0); r.collapse(true);
+    const s = b.ownerDocument.getSelection(); s.removeAllRanges(); s.addRange(r);
+  });
+  await popup.locator('[data-testid=compose-signature]').click();
+  await popup.locator('.menu-item', { hasText: 'Kurz' }).click();
+  await expect(body.locator('.signature')).toContainText('VG Max');
+  expect(await body.evaluate((b) => [...b.children].map((c) => (c.classList.contains('signature') ? 'SIG' : c.textContent)))).toEqual(['Hallo Anna,', 'SIG', 'Ende']);
+
+  // Caret inside a line with text: the line is split there.
+  await popup.locator('[data-testid=compose-signature]').click();
+  await popup.locator('[data-testid=sigpick-none]').click();
+  await body.evaluate((b) => {
+    b.innerHTML = '<div>Vorher Nachher</div>';
+    const r = b.ownerDocument.createRange();
+    r.setStart(b.firstChild.firstChild, 7); r.collapse(true);
+    const s = b.ownerDocument.getSelection(); s.removeAllRanges(); s.addRange(r);
+  });
+  await popup.locator('[data-testid=compose-signature]').click();
+  await popup.locator('.menu-item', { hasText: 'Kurz' }).click();
+  expect(await body.evaluate((b) => [...b.children].map((c) => (c.classList.contains('signature') ? 'SIG' : c.textContent)))).toEqual(['Vorher ', 'SIG', 'Nachher']);
+  await popup.close({ runBeforeUnload: false });
+});
+
 // Pastes into the signature editor like the browser would (clipboard event with
 // HTML and/or an image file). In `html`, {{data}} / {{blob}} stand for PNG as
 // data: or blob: URL; `file` also puts the PNG itself on the clipboard.

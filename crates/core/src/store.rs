@@ -639,6 +639,8 @@ impl Store {
             "flag" => "CASE flag WHEN 'flagged' THEN 2 WHEN 'complete' THEN 1 ELSE 0 END",
             "attachments" => "has_att",
             "categories" => "categories_json",
+            // Wiedervorlage time; mails without one go last.
+            "due" => "COALESCE(NULLIF(due_at,''),'9999')",
             _ => "received",
         };
         let dir = if q.sort_desc { "DESC" } else { "ASC" };
