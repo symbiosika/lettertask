@@ -147,6 +147,22 @@ export function dateGroup(iso, now = new Date()) {
   return { key: 'older', label: 'Älter' };
 }
 
+/** Group of a Wiedervorlage time, looking ahead (list in the Wiedervorlage folder). */
+export function dueGroup(iso, now = new Date()) {
+  if (!iso) return { key: 'none', label: 'Ohne Termin' };
+  const d = new Date(iso);
+  if (isNaN(d)) return { key: 'none', label: 'Ohne Termin' };
+  if (d < now) return { key: 'overdue', label: 'Überfällig' };
+  const today = startOfDay(now);
+  if (d < addDays(today, 1)) return { key: 'today', label: 'Heute' };
+  if (d < addDays(today, 2)) return { key: 'tomorrow', label: 'Morgen' };
+  const nextWeek = addDays(startOfWeek(now), 7);
+  if (d < nextWeek) return { key: 'days', label: 'Nächste Tage' };
+  if (d < addDays(nextWeek, 7)) return { key: 'nextweek', label: 'Nächste Woche' };
+  if (d < new Date(now.getFullYear(), now.getMonth() + 2, 1)) return { key: 'nextmonth', label: 'Nächster Monat' };
+  return { key: 'later', label: 'Weitere Zukunft' };
+}
+
 export function fmtSize(n) {
   if (!n && n !== 0) return '';
   if (n < 1024) return `${n} B`;

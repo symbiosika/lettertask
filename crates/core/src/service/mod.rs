@@ -534,8 +534,9 @@ impl Service {
             }
             "archive_messages" => {
                 let (mb, ids): (String, Vec<String>) = (arg(a, "mailboxId")?, arg(a, "ids")?);
+                let clear_due = arg::<Option<bool>>(a, "clearDue")?.unwrap_or(false);
                 let archive = self.store.folder_by_well_known(&mb, "archive")?.map(|f| f.id);
-                self.remove_queued(&mb, &ids, archive.as_deref(), Box::pin(self.archive_messages(&mb, &ids)))
+                self.remove_queued(&mb, &ids, archive.as_deref(), Box::pin(self.archive_messages(&mb, &ids, clear_due)))
                     .await?;
                 ok(Value::Null)
             }

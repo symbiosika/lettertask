@@ -1223,6 +1223,16 @@ impl Service {
         Ok(())
     }
 
+    /// Drops the Wiedervorlage time of messages (keyword and local fallback).
+    pub(crate) async fn imap_clear_due(&self, mb: &str, ids: &[String]) -> Result<()> {
+        self.imap_set_due(mb, ids, None).await?;
+        for mid in self.imap_message_ids(mb, ids).await? {
+            self.store.kv_set(&snooze_key(mb, &mid), "")?;
+        }
+        self.update_cached(mb, ids, |m| m.due_at = None)?;
+        Ok(())
+    }
+
     pub(crate) async fn imap_unsnooze(&self, mb: &str, ids: &[String]) -> Result<()> {
         // Recurring tasks keep their due time: it anchors the fixed rhythm.
         let (recurring, plain): (Vec<String>, Vec<String>) = ids.iter().cloned().partition(|id| {

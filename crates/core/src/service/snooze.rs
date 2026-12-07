@@ -64,14 +64,53 @@ impl Service {
         Ok(folder)
     }
 
-    pub(crate) async fn archive_messages(&self, mailbox_id: &str, ids: &[String]) -> Result<()> {
+    /// `clear_due`: also drop the follow-up time of messages outside the
+    /// Wiedervorlage folder (archived from the Wiedervorlage view).
+    pub(crate) async fn archive_messages(&self, mailbox_id: &str, ids: &[String], clear_due: bool) -> Result<()> {
         // Recurring tasks: schedule the next occurrence before the original goes away.
         self.schedule_recurrences(mailbox_id, ids).await?;
+        // Archived means done: a Wiedervorlage must not bring it back.
+        let snoozed: Vec<String> = ids
+            .iter()
+            .filter(|id| self.in_snooze_folder(mailbox_id, id) || (clear_due && self.has_due(mailbox_id, id)))
+            .cloned()
+            .collect();
+        if !snoozed.is_empty() {
+            self.clear_snooze(mailbox_id, &snoozed).await?;
+        }
         if crate::imap::is_imap_id(mailbox_id) {
             return self.imap_archive(mailbox_id, ids).await;
         }
         let archive = self.ensure_folder(mailbox_id, "archive", ARCHIVE_FOLDER_NAME).await?;
         self.move_messages(mailbox_id, ids, &archive.id, false).await?;
+        Ok(())
+    }
+
+    fn in_snooze_folder(&self, mailbox_id: &str, id: &str) -> bool {
+        let Ok(Some(folder)) = self.store.folder_by_well_known(mailbox_id, "snoozed") else {
+            return false;
+        };
+        match self.store.get_summary(mailbox_id, id) {
+            Ok(Some(m)) => m.folder_id == folder.id,
+            _ => crate::imap::parse_message_id(id).is_some_and(|(_, _, f)| f == folder.id),
+        }
+    }
+
+    fn has_due(&self, mailbox_id: &str, id: &str) -> bool {
+        matches!(self.store.get_summary(mailbox_id, id), Ok(Some(m)) if m.due_at.as_deref().is_some_and(|d| !d.is_empty()))
+    }
+
+    /// Removes the Wiedervorlage time (and its follow-up flag) without moving.
+    async fn clear_snooze(&self, mailbox_id: &str, ids: &[String]) -> Result<()> {
+        if crate::imap::is_imap_id(mailbox_id) {
+            return self.imap_clear_due(mailbox_id, ids).await;
+        }
+        let (mb, c) = self.mailbox(mailbox_id)?;
+        self.patch_many(&mb, &c, ids, json!({"flag": {"flagStatus": "notFlagged"}})).await?;
+        self.update_cached(mailbox_id, ids, |m| {
+            m.flag = "notFlagged".into();
+            m.due_at = None;
+        })?;
         Ok(())
     }
 

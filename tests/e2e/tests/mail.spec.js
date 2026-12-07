@@ -154,6 +154,59 @@ test('Auf Wiedervorlage und wieder aufheben', async ({ page }) => {
   await expect(row(page, 'Reisekostenabrechnung September')).toBeVisible();
 });
 
+test('Wiedervorlage: nach Zeitraum gruppiert, abschaltbar, Archivieren beendet die Wiedervorlage', async ({ page }) => {
+  await openApp(page);
+  const SOON = 'Offene Posten Oktober';
+  const LATE = 'Urlaubsplanung Weihnachten';
+  const snooze = async (subject, opt) => {
+    await select(page, subject);
+    await page.locator('[data-testid=tb-snooze]').click();
+    await page.locator(`[data-testid=snooze-opt-${opt}]`).click();
+    await expect(row(page, subject)).toHaveCount(0);
+  };
+  await snooze(LATE, 7); // in 30 Tagen
+  await snooze(SOON, 0); // morgen 8 Uhr
+  await openFolder(page, 'Wiedervorlage');
+  const soon = row(page, SOON);
+  const late = row(page, LATE);
+  await expect(soon).toBeVisible();
+  await expect(late).toBeVisible();
+  // Sorted by Wiedervorlage time, soonest first; each row under its period.
+  await expect(page.locator('[data-testid=sort-menu]')).toContainText('Wiedervorlage');
+  const sectionOf = (subject) => page.locator('#msglist').evaluate((el, subj) => {
+    let sec = null;
+    for (const c of el.children) {
+      if (c.classList.contains('m-sep')) sec = c.dataset.section;
+      else if (c.querySelector('.m-subj')?.textContent === subj) return { sec, i: [...el.children].indexOf(c) };
+    }
+    return null;
+  }, subject);
+  const a = await sectionOf(SOON);
+  const b = await sectionOf(LATE);
+  expect(a.sec).toBe('Morgen');
+  expect(['Nächster Monat', 'Weitere Zukunft']).toContain(b.sec);
+  expect(b.i).toBeGreaterThan(a.i);
+  // Grouping can be switched off.
+  await page.locator('[data-testid=sort-menu]').click();
+  await page.locator('[data-testid=sort-due-groups]').click();
+  await expect(page.locator('#msglist .m-sep[data-section=Morgen]')).toHaveCount(0);
+  await expect(soon).toBeVisible();
+  await page.locator('[data-testid=sort-menu]').click();
+  await page.locator('[data-testid=sort-due-groups]').click();
+  await expect(page.locator('#msglist .m-sep[data-section=Morgen]')).toHaveCount(1);
+  // Archived from here: done, no longer on Wiedervorlage.
+  await select(page, SOON);
+  await page.locator('[data-testid=tb-archive]').click();
+  await expect(soon).toHaveCount(0);
+  await page.reload();
+  await openFolder(page, 'Wiedervorlage');
+  await expect(late).toBeVisible();
+  await expect(soon).toHaveCount(0);
+  await openFolder(page, 'Archiv');
+  await expect(row(page, SOON)).toBeVisible();
+  await expect(row(page, SOON).locator('.m-due')).toHaveCount(0);
+});
+
 test('Suche auf dem Server und lokaler Filter', async ({ page }) => {
   await openApp(page);
   const box = page.locator('#search-input');
