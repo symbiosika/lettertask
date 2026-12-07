@@ -409,6 +409,25 @@ async fn snooze_returns_mail_to_inbox() {
 }
 
 #[tokio::test]
+async fn archive_from_snooze_folder_drops_the_follow_up() {
+    let Some(ctx) = setup().await else { return };
+    let inbox = ctx.folder("inbox").await;
+    let a = ctx.by_subject(&inbox.id, "Rechnung Oktober").await;
+    let later = (chrono::Utc::now() + chrono::Duration::days(2)).to_rfc3339();
+    let _: Value = call(&ctx.svc, "snooze_messages", json!({"mailboxId": ctx.account, "ids": [a.id], "until": later})).await;
+    let snoozed = ctx.folder("snoozed").await;
+    let s = ctx.by_subject(&snoozed.id, "Rechnung Oktober").await;
+    assert!(s.due_at.is_some());
+    let _: Value = call(&ctx.svc, "archive_messages", json!({"mailboxId": ctx.account, "ids": [s.id]})).await;
+    let archive = ctx.folder("archive").await;
+    let _: Value = ctx.svc.dispatch("set_active_folder", json!({"mailboxId": ctx.account, "folderId": archive.id})).await.unwrap();
+    ctx.svc.sync_all(true).await;
+    let done = ctx.by_subject(&archive.id, "Rechnung Oktober").await;
+    assert!(done.due_at.is_none(), "{done:?}");
+    assert_eq!(ctx.list(&snoozed.id).await.total, 0);
+}
+
+#[tokio::test]
 async fn search_fields() {
     let Some(ctx) = setup().await else { return };
     let inbox = ctx.folder("inbox").await;

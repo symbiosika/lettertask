@@ -556,7 +556,7 @@ impl Service {
         if ids.is_empty() {
             return;
         }
-        match self.archive_messages(mailbox_id, &ids).await {
+        match self.archive_messages(mailbox_id, &ids, false).await {
             Ok(()) => {
                 let from = reply
                     .from
