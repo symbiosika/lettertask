@@ -588,9 +588,30 @@ export function createEditor({ html = '', onInput, minHeight = 200, lead = [], o
     return b;
   };
   const FONTS = ['Segoe UI', 'Calibri', 'Arial', 'Verdana', 'Georgia', 'Times New Roman', 'Consolas'];
-  const size = h('select.ed-select', { title: 'Schriftgrad', 'aria-label': 'Schriftgrad' },
-    ...[['1', '8'], ['2', '10'], ['3', '11'], ['4', '14'], ['5', '18'], ['6', '24'], ['7', '36']].map(([v, l]) => h('option', { value: v, selected: v === '3' }, l)));
-  size.addEventListener('change', () => exec('fontSize', size.value));
+  /** Font size in pt on the selection. execCommand knows only the seven HTML
+   *  sizes (none of them 12 or 13pt): it marks the selection with size 7, and
+   *  that mark becomes the size in pt, with inner sizes in it removed. */
+  const setFontSize = (pt) => {
+    if (!doc) return;
+    frame.contentWindow.focus(); checkpoint();
+    doc.execCommand('fontSize', false, '7');
+    const marked = [...doc.querySelectorAll('font[size="7"], [style*="font-size"]')]
+      .filter((el) => el.tagName === 'FONT' ? el.getAttribute('size') === '7' : /xxx-large|-webkit-xxx-large/.test(el.style.fontSize));
+    for (const el of marked) {
+      if (el.tagName === 'FONT') el.removeAttribute('size');
+      el.style.fontSize = pt + 'pt';
+      for (const inner of el.querySelectorAll('[style*="font-size"]')) {
+        inner.style.removeProperty('font-size');
+        if (!inner.getAttribute('style')) inner.removeAttribute('style');
+      }
+      for (const inner of el.querySelectorAll('font[size]')) inner.removeAttribute('size');
+    }
+    onInput && onInput(); updateState();
+  };
+  const SIZES = [8, 9, 10, 11, 12, 13, 14, 16, 18, 20, 24, 28, 36];
+  const size = h('select.ed-select', { title: 'Schriftgrad', 'aria-label': 'Schriftgrad', dataset: { testid: 'ed-size' } },
+    ...SIZES.map((pt) => h('option', { value: String(pt), selected: pt === 11 }, String(pt))));
+  size.addEventListener('change', () => setFontSize(Number(size.value)));
   const colorBtn = btn('textColor', 'Schriftfarbe', () => {
     const pal = h('div.ed-colors');
     for (const c of COLORS) {
@@ -783,7 +804,7 @@ export function createEditor({ html = '', onInput, minHeight = 200, lead = [], o
     { label: 'Link entfernen', icon: 'link', onClick: removeLink },
     { label: 'Zitat', icon: 'quote', onClick: () => exec('formatBlock', 'blockquote') },
     { label: 'Schriftfarbe', icon: 'textColor', submenu: () => COLOR_NAMES.map(([c, n]) => ({ label: n, iconHtml: `<span class="ed-swatch" style="background:${c}"></span>`, onClick: () => exec('foreColor', c) })) },
-    { label: 'Schriftgröße', icon: 'textColor', submenu: () => [['2', 'Klein'], ['3', 'Normal'], ['4', 'Groß'], ['5', 'Sehr groß']].map(([v, l]) => ({ label: l, onClick: () => exec('fontSize', v) })) },
+    { label: 'Schriftgröße', icon: 'textColor', submenu: () => [[10, 'Klein'], [11, 'Normal'], [12, 'Mittel'], [14, 'Groß'], [18, 'Sehr groß']].map(([pt, l]) => ({ label: `${l} (${pt} pt)`, onClick: () => setFontSize(pt) })) },
     { separator: true },
     { label: 'Formatierung löschen', icon: 'clearFormat', onClick: () => exec('removeFormat') },
   ], { title: 'Formatierung' });
@@ -813,6 +834,14 @@ export function createEditor({ html = '', onInput, minHeight = 200, lead = [], o
     for (const cmd of ['bold', 'italic', 'underline']) {
       const b = toolbar.querySelector(`[data-cmd="${cmd}"]`);
       try { b.classList.toggle('on', doc.queryCommandState(cmd)); } catch { /* ignore */ }
+    }
+    // The size select shows the size at the caret (in pt, when it is one of the list).
+    const sel = doc.getSelection();
+    const n = sel && sel.rangeCount ? sel.anchorNode : null;
+    const el = n && (n.nodeType === 1 ? n : n.parentElement);
+    if (el && !isMobile) {
+      const pt = Math.round(parseFloat(frame.contentWindow.getComputedStyle(el).fontSize) * 0.75 * 2) / 2;
+      if (SIZES.includes(pt)) size.value = String(pt);
     }
   }
 
