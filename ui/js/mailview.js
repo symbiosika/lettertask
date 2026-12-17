@@ -56,22 +56,50 @@ function hasRemoteIn(doc) {
 
 export function hasRemoteContent(html) { return hasRemoteIn(parseMail(html)); }
 
+/** CSS length in an absolute unit (px, pt, in, cm, mm, pc) as pixels, else null. */
+const UNIT_PX = { px: 1, pt: 96 / 72, pc: 16, in: 96, cm: 96 / 2.54, mm: 96 / 25.4 };
+function cssPx(v) {
+  const m = /^(\d+(?:\.\d+)?|\.\d+)\s*(px|pt|pc|in|cm|mm)?$/i.exec(String(v || '').trim());
+  return m ? Math.round(parseFloat(m[1]) * UNIT_PX[(m[2] || 'px').toLowerCase()]) : null;
+}
+
 /**
  * A fixed inline `height` beats the `height:auto` below, so an image shrunk by
- * `max-width:100%` would be squeezed horizontally. Move pixel sizes into the
- * width/height attributes: they still give the size and aspect ratio, but the
- * stylesheet's `height:auto` can now scale the image proportionally.
+ * `max-width:100%` would be squeezed horizontally. Move absolute sizes (Outlook
+ * writes inches or points) into the width/height attributes: they still give the
+ * size and aspect ratio, but `height:auto` can now scale the image proportionally.
  */
 function keepAspect(im) {
-  const px = (v) => { const m = /^(\d+(?:\.\d+)?)(px)?$/i.exec(String(v || '').trim()); return m ? m[1] : null; };
-  const sh = px(im.style.height);
+  const sh = cssPx(im.style.height);
   if (!sh) return;
-  const w = px(im.style.width) || px(im.getAttribute('width'));
+  const w = cssPx(im.style.width) || cssPx(im.getAttribute('width'));
   if (!w) return;
   im.setAttribute('width', w);
   im.setAttribute('height', sh);
   im.style.removeProperty('width');
   im.style.removeProperty('height');
+}
+
+/**
+ * Safety net after layout, for heights keepAspect cannot see (mail <style>
+ * rules, !important, width in %): measures every picture at its intended size
+ * (no max-width) and pins that ratio, so `max-width:100%` shrinks it evenly
+ * instead of squeezing it. Pictures that fit are left exactly as they were.
+ */
+export function fixImageAspect(doc) {
+  const imgs = [...doc.querySelectorAll('img')].filter((im) => !im.dataset.ltAspect);
+  if (!imgs.length) return;
+  for (const im of imgs) im.style.setProperty('max-width', 'none', 'important');
+  const sizes = imgs.map((im) => [im.offsetWidth, im.offsetHeight]);
+  for (const im of imgs) im.style.removeProperty('max-width');
+  imgs.forEach((im, i) => {
+    const [w, h] = sizes[i];
+    // Hidden pictures and spacers (1–2 px) keep the mail's own sizing.
+    if (w < 3 || h < 3 || im.offsetWidth >= w) return;
+    im.dataset.ltAspect = '1';
+    im.style.setProperty('aspect-ratio', `${w} / ${h}`, 'important');
+    im.style.setProperty('height', 'auto', 'important');
+  });
 }
 
 const URL_RE = /\b(?:https?:\/\/|www\.)[^\s<>"']+[^\s<>"'.,;:!?)\]}]/gi;
@@ -160,6 +188,10 @@ export function mountBody(host, bodyHtml, { allowRemote, mailboxId }) {
     let doc;
     try { doc = frame.contentDocument; } catch { return; }
     if (!doc) return;
+    // The frame's load waits for its pictures, so their sizes are known here.
+    // Narrowing the pane later can shrink more pictures: check again then.
+    fixImageAspect(doc);
+    try { new ResizeObserver(() => fixImageAspect(doc)).observe(frame); } catch { /* no observer */ }
     doc.addEventListener('click', (e) => {
       const link = linkOf(e.target);
       if (!link) return;
