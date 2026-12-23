@@ -1455,10 +1455,17 @@ async function deleteIds(ids, permanent) {
   checkInboxZero();
 }
 
-const IS_MAC = /Mac/i.test(navigator.platform || navigator.userAgent);
-/** Ctrl held at this moment of the drag (also Option on macOS, like Finder) → copy. */
+/** WebKit (the app on Linux and macOS), not Chromium (Windows). */
+const IS_WEBKIT = /AppleWebKit/i.test(navigator.userAgent) && !/Chrom(e|ium)|Edg/i.test(navigator.userAgent);
+/**
+ * Ctrl held at this moment of the drag (Option on macOS, like Finder) → copy.
+ * WebKit's drag events carry the modifiers of the last key event instead of the
+ * current ones: after any Ctrl shortcut `ctrlKey` stays true and every drag
+ * would copy. There the system narrows the allowed operations ("copyMove", see
+ * the dragstart handlers) to "copy" while the key is really held.
+ */
 function isCopyDrag(e) {
-  return !!e.ctrlKey || (IS_MAC && !!e.altKey);
+  return IS_WEBKIT ? e.dataTransfer.effectAllowed === 'copy' : !!e.ctrlKey;
 }
 
 export async function moveOrCopy(ids, destFolderId, kind = 'move', destMailboxId = null) {
