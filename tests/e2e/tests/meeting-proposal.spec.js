@@ -26,7 +26,9 @@ test('Andere Zeit zeigt Konflikte der gewählten Zeit – nur aus eigenen Kalend
   let conflict = null;
   await page.route('**/api/call/list_events', async (route) => {
     const res = await route.fetch();
-    const list = await res.json();
+    // Only the meeting itself and Laura's workshop: the demo data has a meeting
+    // "today at 15:00" (the day of the proposal on Tuesdays) and other tests add theirs.
+    const list = (await res.json()).filter((ev) => /^(Kundentermin Alpha|Kundenworkshop Fabrikam)/.test(ev.subject));
     const a = route.request().postDataJSON();
     if (conflict && new Date(a.start) < conflict.end && new Date(a.end) > conflict.start) {
       list.push({ id: 'x-conflict', accountId: a.accountId, calendarId: a.calendarIds[0], subject: 'Austausch Symbiosika', isAllDay: false, isCancelled: false, showAs: 'busy',
@@ -40,8 +42,9 @@ test('Andere Zeit zeigt Konflikte der gewählten Zeit – nur aus eigenen Kalend
   await panel.getByTestId('proposal-other-toggle').click();
   await expect(panel.getByTestId('proposal-accept')).toBeHidden();
   const start = await panel.getByTestId('proposal-other-start').inputValue();
-  // November: Berlin is UTC+1.
-  conflict = { start: new Date(start.slice(0, 11) + '15:00:00+01:00'), end: new Date(start.slice(0, 11) + '16:00:00+01:00') };
+  // Local time of the page (Berlin, summer or winter time).
+  const at = async (time) => new Date(await page.evaluate((t) => new Date(t).toISOString(), start.slice(0, 11) + time));
+  conflict = { start: await at('15:00'), end: await at('16:00') };
   await panel.getByTestId('proposal-other-start').fill(start.slice(0, 11) + '14:00');
   await panel.getByTestId('proposal-other-start').dispatchEvent('change');
   // The length is kept.

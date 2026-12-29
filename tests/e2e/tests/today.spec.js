@@ -96,7 +96,9 @@ test('Wiederkehrende Aufgabe: ↻-Badge, Archivieren plant die nächste ein', as
   // back to the inbox now, then archive → next occurrence lands in Wiedervorlage
   await page.locator('[data-testid=tb-snooze]').click();
   await page.locator('[data-testid=snooze-unsnooze]').click();
-  await expect(row(page, subject)).toHaveCount(0);
+  // A recurring task keeps its due time, so the Wiedervorlage view lists it again
+  // (now as due in the inbox) after a moment: wait for the move, not for an empty list.
+  await expect(page.locator('.toast', { hasText: 'wieder im Posteingang' })).toBeVisible();
   await openFolder(page, 'Posteingang');
   await select(page, subject);
   await expect(page.locator('[data-testid=rp-rec]')).toContainText('Monatlich');
