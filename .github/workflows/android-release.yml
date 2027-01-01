@@ -77,7 +77,7 @@ jobs:
           WANT="${{ inputs.demo && 'demo' || 'real' }}"
           APK=$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | head -n 1)
           rm -rf apk-check && mkdir apk-check && unzip -q "$APK" 'lib/*' -d apk-check
-          FOUND=$(find apk-check/lib -name 'liblettertask_lib.so' -exec strings {} \; | grep -o 'LETTERTASK_MOBILE_MODE=[a-z]*' | sort -u)
+          FOUND=$(find apk-check/lib -name 'liblettertask_lib.so' -exec strings {} \; | grep -oE 'LETTERTASK_MOBILE_MODE=(real|demo)' | sort -u)
           echo "$APK – $FOUND"
           rm -rf apk-check
           [ "$FOUND" = "LETTERTASK_MOBILE_MODE=$WANT" ] || { echo "::error::Die App enthält '$FOUND', erwartet war Modus '$WANT'"; exit 1; }
