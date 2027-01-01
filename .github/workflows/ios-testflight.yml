@@ -127,7 +127,7 @@ jobs:
           WANT="${{ inputs.demo && 'demo' || 'real' }}"
           rm -rf ipa-check && mkdir ipa-check && unzip -q "$IPA" -d ipa-check
           BIN=$(find ipa-check/Payload -maxdepth 2 -type f -perm -u+x -name 'lettertask*' | head -n 1)
-          FOUND=$(strings "$BIN" | grep -o 'LETTERTASK_MOBILE_MODE=[a-z]*' | head -n 1)
+          FOUND=$(strings "$BIN" | grep -oE 'LETTERTASK_MOBILE_MODE=(real|demo)' | head -n 1)
           echo "Binary: $BIN – $FOUND"
           rm -rf ipa-check
           [ "$FOUND" = "LETTERTASK_MOBILE_MODE=$WANT" ] || { echo "::error::Die App enthält '$FOUND', erwartet war Modus '$WANT'"; exit 1; }
